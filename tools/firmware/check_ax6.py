@@ -73,6 +73,9 @@ def error_details(doc):
     code = doc.get("code")
     if type(code) in (int, str) and re.fullmatch(r"-?[0-9]{1,9}", str(code)):
         details["api_code"] = int(code)
+    secondary = doc.get("err_code")
+    if type(secondary) is int and 0 <= secondary <= 99999:
+        details["api_err_code"] = secondary
     messages = []
     for obj in (doc, doc.get("error"), doc.get("result"), doc.get("data")):
         if isinstance(obj, dict):
@@ -84,7 +87,7 @@ def error_details(doc):
     text = " ".join(messages)
     hints = {
         "authentication": r"token|unauthori[sz]ed|authenticat|log[ _-]?(in|on)|sign[ _-]?in|登录|认证|令牌",
-        "permission": r"forbidden|permission|access denied|权限",
+        "permission": r"authori[sz]ation|forbidden|permission|access denied|权限",
         "missing_value": r"missing|required|mandatory|not (be )?(null|empty|blank)|缺少|必填|不能为空",
         "invalid_parameter": r"param|invalid (input|argument|request)|validation|参数",
         "rate_limit": r"too many requests|rate limit|频繁",
@@ -247,7 +250,7 @@ def settings_check(device, token, details):
     return "settings_metadata"
 
 
-def authenticated(details, download=False, settings=False):
+def authenticated(details, download=False, settings=False, open_aus=False):
     details["stage"] = "login"
     with warnings.catch_warnings():
         warnings.simplefilter("error", getpass.GetPassWarning)
@@ -277,9 +280,11 @@ def authenticated(details, download=False, settings=False):
     details["device_site"] = site
     if site in ("missing", "unrecognised"):
         return "site_unconfirmed"
-    if site != "aus" and not (settings and site == "us"):
+    if site != "aus" and not ((settings or open_aus) and site == "us"):
         return "region_mismatch"
     version = robot.get("firmwareVersion")
+    if open_aus and not version:
+        return "account_version_missing"
     if version and str(version).strip().lower().removeprefix("v").strip() != VERSION[1:]:
         return "installed_version_mismatch"
     details["version_source"] = "account" if version else "owner_report"
@@ -346,6 +351,8 @@ def main():
     parser.add_argument("--region", choices=HOSTS, required=True)
     parser.add_argument("--download", action="store_true",
                         help="Save only an exact account offer locally, never install")
+    parser.add_argument("--open-aus", action="store_true",
+                        help="Allow US-listed AX6 on Australian account OTA host only")
     parser.add_argument("--settings", action="store_true",
                         help="Account-only settings metadata check, no download")
     mode = parser.add_mutually_exclusive_group()
@@ -356,6 +363,8 @@ def main():
     # Avoid echoing invalid inputs via argparse errors.
     parser.error = lambda msg: parser.exit(2, "Invalid arguments. Use --help.\n")
     args = parser.parse_args()
+    if args.open_aus and (not args.account or args.settings):
+        parser.error("Requires account offer mode")
     if args.settings and (args.download or not args.account):
         parser.error("Settings requires account and excludes download")
     if args.download and not args.account:
@@ -369,7 +378,7 @@ def main():
             with warnings.catch_warnings():
                 warnings.simplefilter("error", getpass.GetPassWarning)
                 device = getpass.getpass("Your device ID only (hidden, no password): ")
-        status = authenticated(details, args.download, args.settings) if args.account else check(args.region, device, details=details)
+        status = authenticated(details, args.download, args.settings, args.open_aus) if args.account else check(args.region, device, details=details)
     except (EOFError, getpass.GetPassWarning, KeyboardInterrupt):
         status = "cancelled"
     except socket.gaierror:

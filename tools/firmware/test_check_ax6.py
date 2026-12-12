@@ -92,17 +92,25 @@ class Tests(unittest.TestCase):
             self.assertEqual(app.error_details({"code": code, "msg": "secret@example.org"}),
                              {"error_hints": ["unclassified"]})
 
+    def test_authorization_rejection(self):
+        doc = dict(code=-1, msg="error authorization", err_code=4003)
+        self.assertEqual(self.run_mock(200, json.dumps(doc).encode()), (2, "api_rejected"))
+        self.assertEqual(self.report["api_err_code"], 4003)
+        self.assertEqual(self.report["error_hints"], ["permission"])
+        for value in ("secret", True, 123456789):
+            self.assertNotIn("api_err_code", app.error_details(dict(err_code=value)))
+
     def test_localized_message(self):
         self.assertIn("missing_value", app.error_details({"msg": "参数不能为空"})["error_hints"])
 
 class AccountTests(unittest.TestCase):
     robot = dict(deviceSiteCode="aus", deviceId=ID, productId=app.PRODUCT, firmwareVersion=app.VERSION)
 
-    def simulate(self, devices, login=None, settings=None):
+    def simulate(self, devices, login=None, settings=None, open_aus=False):
         use_settings = settings is not None
         replies = [login or dict(code=0, result=dict(token="secretToken", refresh_token="private")),
                    dict(code=0, result=dict(deviceInfoList=devices)), settings if use_settings else dict(code=0, result=OFFER)]
-        with patch("sys.argv", ["check", "--account", "--region", "aus"] + (["--settings"] if use_settings else [])), \
+        with patch("sys.argv", ["check", "--account", "--region", "aus"] + (["--settings"] if use_settings else []) + (["--open-aus"] if open_aus else [])), \
                 patch("getpass.getpass", side_effect=["private@example.org", "secretPassword"]), \
                 patch("http.client.HTTPSConnection") as factory, \
                 patch("sys.stdout", new_callable=io.StringIO) as out, \
@@ -128,6 +136,14 @@ class AccountTests(unittest.TestCase):
                 self.assertEqual(json.loads(calls[2].args[2])["device_id"], ID)
             self.report = json.loads(out.getvalue())
             return self.report["status"], len(calls)
+
+    def test_australian_offer(self):
+        robot = dict(self.robot, deviceSiteCode="us")
+        self.assertEqual(self.simulate([robot], open_aus=True), ("matching_offer", 3))
+        for changes, status in [({"firmwareVersion": None}, "account_version_missing"),
+                                ({"firmwareVersion": "v01.00.00.01"}, "installed_version_mismatch"),
+                                ({"deviceSiteCode": "eu"}, "region_mismatch")]:
+            self.assertEqual(self.simulate([robot | changes], open_aus=True), (status, 2))
 
     def test_settings(self):
         robot = dict(self.robot, deviceSiteCode="us")

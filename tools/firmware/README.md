@@ -72,3 +72,19 @@ Offline review of the global Android app 2.12.90 (191), Blutter output for libap
 [Upstream downloader](https://github.com/emmertex/narwal-offline/blob/1b63dcbcdc763a42cd2e94a83d0761b71a9a4597/tools/watch_ota.py) and [distribution notes](https://github.com/emmertex/narwal-offline/blob/1b63dcbcdc763a42cd2e94a83d0761b71a9a4597/docs/FIRMWARE_DOWNLOAD.md) describe staged offers. The version supplied represents the installed version. There is no requested archive version selector. The upstream tool uses synthetic inputs and was reviewed offline only. Availability on that service remains unknown after the earlier rejected requests.
 
 No matching package link was found on the Australian [Z10 help page](https://au.narwal.com/pages/product-help-freo-z10) or [downloads page](https://au.narwal.com/pages/download). The [policy](https://au.narwal.com/pages/firmware-upgrade-policy) describes latest-version updates. Ask [Australian support](https://au.narwal.com/pages/contact) for the exact signed full package and checksum for offline inspection without scheduling an update. No Ultra substitutions.
+
+### Phase 3C · Australian Open OTA check
+
+On 2026-12-12 anonymous HTTPS POSTs with the actual AX6 product and installed version, omitting device ID, returned HTTP 200, code -1, err_code 4003 and “error authorization” on both aus-open and us-open.narwaltech.com at the OTA path in check_ax6.py. The original classifier missed the word authorization and secondary code. This establishes an authorization rejection for these requests. The required permission, effect of device identity and package availability remain unknown.
+
+[Upstream request and token handling](https://github.com/emmertex/narwal-offline/blob/1b63dcbcdc763a42cd2e94a83d0761b71a9a4597/tools/watch_ota.py#L69-L126) differs in device identity and version. Its US anonymous access comment did not predict this result. In the Phase 3B app build, nr_robot_check_update.dart at 0x147b79c sets firmware_version. References found in W1 and BLE binding code do not establish this as the AX6 settings flow.
+
+Run on a trusted interactive terminal. Login can affect existing sessions.
+
+```sh
+python3 -I -B check_ax6.py --region aus --account --open-aus
+```
+
+This opt-in accepts a US-listed device on the Australian account only when the account confirms the installed version. Email and password go to aus-app.narwaltech.com. The token, AX6 device ID, product and actual version go to aus-open.narwaltech.com. No US token forwarding or retries. Account token acceptance by this service remains unverified. Add --download to save an exact offer under the existing restrictions. No robot commands or installation. A null Open OTA result has no independently verified AX6 interpretation. Share only the summary JSON.
+
+A local server cannot supply a missing vendor package. Redirecting DNS would still leave TLS identity and service authentication unresolved. No network changes are required.
