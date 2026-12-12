@@ -63,7 +63,41 @@ def classify(doc):
     return "matching_offer"
 
 
-def check(region, device=None):
+def error_details(doc):
+    """Translate known error terms into fixed labels. Never copy free text."""
+    if not isinstance(doc, dict):
+        return {}
+    details = {}
+    code = doc.get("code")
+    if type(code) in (int, str) and re.fullmatch(r"-?[0-9]{1,9}", str(code)):
+        details["api_code"] = int(code)
+    messages = []
+    for obj in (doc, doc.get("error"), doc.get("result"), doc.get("data")):
+        if isinstance(obj, dict):
+            for key in ("msg", "message", "error", "errorMsg", "errorMessage",
+                        "error_description", "detail", "reason", "field"):
+                value = obj.get(key)
+                if isinstance(value, str):
+                    messages.append(value[:1024].casefold())
+    text = " ".join(messages)
+    hints = {
+        "authentication": r"token|unauthori[sz]ed|authenticat|log[ _-]?(in|on)|sign[ _-]?in|登录|认证|令牌",
+        "permission": r"forbidden|permission|access denied|权限",
+        "missing_value": r"missing|required|mandatory|not (be )?(null|empty|blank)|缺少|必填|不能为空",
+        "invalid_parameter": r"param|invalid (input|argument|request)|validation|参数",
+        "rate_limit": r"too many requests|rate limit|频繁",
+        "signature": r"signature|签名",
+        "region": r"region|site[ _-]?code|区域",
+        "device_id": r"device[ _-]?id|设备编号",
+        "product_id": r"product[ _-]?(id|key)|产品编号",
+        "firmware_version": r"firmware[ _-]?version|固件版本",
+    }
+    details["error_hints"] = [label for label, pattern in hints.items()
+                              if re.search(pattern, text)] or ["unclassified"]
+    return details
+
+
+def check(region, device=None, *, details=None):
     payload = {"product_id": PRODUCT, "firmware_version": VERSION}
     if device is not None:
         if not re.fullmatch("[a-zA-Z0-9]{32}", device) or len(set(device)) == 1:
@@ -75,18 +109,24 @@ def check(region, device=None):
         conn.request("POST", PATH, json.dumps(payload).encode(),
                      {"Content-Type": "application/json", "Accept": "application/json"})
         response = conn.getresponse()
-        if response.status in (401, 403):
-            return "access_denied"
-        if response.status == 429:
-            return "rate_limited"
+        if details is None:
+            details = {}
+        details["http_status"] = response.status
         if 300 <= response.status < 400:
             return "redirect_blocked"
-        if response.status != 200:
-            return "http_error"
+        failure = {401: "access_denied", 403: "access_denied",
+                   429: "rate_limited"}.get(response.status, "http_error")
         body = response.read(LIMIT + 1)
         if len(body) > LIMIT or response.length not in (None, 0):
-            return "invalid_response_size"
-        return classify(json.loads(body))
+            return failure if response.status != 200 else "invalid_response_size"
+        try:
+            doc = json.loads(body)
+        except (ValueError, RecursionError):
+            return failure if response.status != 200 else "unrecognized_response"
+        status = classify(doc) if response.status == 200 else failure
+        if status in ("api_rejected", "unrecognized_response") or response.status != 200:
+            details.update(error_details(doc))
+        return status
     finally:
         conn.close()
 
@@ -99,13 +139,14 @@ def main():
     # Avoid echoing invalid inputs via argparse errors.
     parser.error = lambda msg: parser.exit(2, "Invalid arguments. Use --help.\n")
     args = parser.parse_args()
+    details = {}
     try:
         device = None
         if args.prompt_device:
             with warnings.catch_warnings():
                 warnings.simplefilter("error", getpass.GetPassWarning)
                 device = getpass.getpass("Your device ID only (hidden, no password): ")
-        status = check(args.region, device)
+        status = check(args.region, device, details=details)
     except (EOFError, getpass.GetPassWarning, KeyboardInterrupt):
         status = "cancelled"
     except socket.gaierror:
@@ -119,7 +160,7 @@ def main():
     except (ValueError, RecursionError):
         status = "unrecognized_response"
     print(json.dumps({"model": "AX6", "target": VERSION, "region": args.region,
-                      "status": status}))
+                      "status": status, **details}))
     return 0 if status == "matching_offer" else 1 if status in NO_MATCH else 2
 
 

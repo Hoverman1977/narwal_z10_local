@@ -50,7 +50,8 @@ class Tests(unittest.TestCase):
             self.assertEqual(json.loads(payload), expected)
             self.assertNotIn("secret", out.getvalue())
             self.assertNotIn(ID, out.getvalue())
-            return rc, json.loads(out.getvalue())["status"]
+            self.report = json.loads(out.getvalue())
+            return rc, self.report["status"]
 
     def test_one_request(self):
         self.assertEqual(self.run_mock(200, json.dumps(dict(code=0, result=OFFER)).encode()),
@@ -71,3 +72,25 @@ class Tests(unittest.TestCase):
         with patch("http.client.HTTPSConnection") as factory:
             self.assertEqual(app.check("aus","0"*32),"invalid_device_id")
             factory.assert_not_called()
+
+    def test_api_error(self):
+        doc = {"code": 12345, "msg": "deviceId is required: " + ID,
+               "result": {"url": "https://example.org/secret"}}
+        self.assertEqual(self.run_mock(200, json.dumps(doc).encode()), (2, "api_rejected"))
+        self.assertEqual(self.report["http_status"], 200)
+        self.assertEqual(self.report["api_code"], 12345)
+        self.assertEqual(set(self.report["error_hints"]), {"device_id", "missing_value"})
+
+    def test_http_error(self):
+        doc = {"code": "401", "error": {"message": "Token expired: secret"}}
+        self.assertEqual(self.run_mock(403, json.dumps(doc).encode()), (2, "access_denied"))
+        self.assertEqual(self.report["http_status"], 403)
+        self.assertEqual(self.report["error_hints"], ["authentication"])
+
+    def test_unknown_error_redaction(self):
+        for code in [True, "secret", 12345678901234, None]:
+            self.assertEqual(app.error_details({"code": code, "msg": "secret@example.org"}),
+                             {"error_hints": ["unclassified"]})
+
+    def test_localized_message(self):
+        self.assertIn("missing_value", app.error_details({"msg": "参数不能为空"})["error_hints"])

@@ -16,3 +16,7 @@ Choose your actual account region (aus, us, eu, il or cn). Asia Pacific alone do
 * Exit 2 means inconclusive. version_only lacks a package link. access_denied or api_rejected may mean authentication or additional fields are required. Stop there. No login fallback. Network, TLS, malformed response and redirect errors are separate from a missing offer.
 
 Only the fixed JSON status is intended for sharing. The tool cannot back up installed firmware or retrieve an arbitrary historical version.
+
+### Sanitised errors
+
+The checker reports http_status when a response arrives. On rejection it includes api_code for signed decimal codes of up to nine digits and error_hints from a fixed vocabulary. These labels indicate terms in the message, not proof of the cause. Multiple hints can occur together. Unclassified means no recognised wording was found. Raw messages, response headers, URLs, device identifiers and server-supplied field values are suppressed. A rejection leaves firmware availability unknown.
