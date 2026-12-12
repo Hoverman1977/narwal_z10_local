@@ -96,7 +96,7 @@ class Tests(unittest.TestCase):
         self.assertIn("missing_value", app.error_details({"msg": "参数不能为空"})["error_hints"])
 
 class AccountTests(unittest.TestCase):
-    robot = dict(deviceId=ID, productId=app.PRODUCT, firmwareVersion=app.VERSION)
+    robot = dict(deviceSiteCode="aus", deviceId=ID, productId=app.PRODUCT, firmwareVersion=app.VERSION)
 
     def simulate(self, devices, login=None):
         replies = [login or dict(code=0, result=dict(token="secretToken", refresh_token="private")),
@@ -124,7 +124,8 @@ class AccountTests(unittest.TestCase):
                 self.assertNotIn("secretPassword", str(call))
             if len(calls) == 3:
                 self.assertEqual(json.loads(calls[2].args[2])["device_id"], ID)
-            return json.loads(out.getvalue())["status"], len(calls)
+            self.report = json.loads(out.getvalue())
+            return self.report["status"], len(calls)
 
     def test_account(self):
         self.assertEqual(self.simulate([self.robot]), ("matching_offer", 3))
@@ -140,3 +141,72 @@ class AccountTests(unittest.TestCase):
                                ({"firmwareVersion": "v01.02.03.04"}, "installed_version_mismatch")]:
             self.assertEqual(self.simulate([self.robot | change]), (status, 2))
         self.assertEqual(self.simulate([self.robot]*2), ("multiple_ax6", 2))
+
+    def test_region_display(self):
+        for raw, label in [("US","us"), (" AU ","au"), ("SG","sg"), ("apac","apac")]:
+            self.assertEqual(self.simulate([self.robot | dict(deviceSiteCode=raw)]),
+                             ("region_mismatch", 2))
+            self.assertEqual(self.report["device_site"], label)
+
+    def test_unknown_sites(self):
+        for value in (None, "", "secret.example.org", ID, "secret", 33):
+            self.assertEqual(self.simulate([self.robot | dict(deviceSiteCode=value)]),
+                             ("site_unconfirmed", 2))
+            self.assertIn(self.report["device_site"], ("missing", "unrecognised"))
+
+
+class DownloadTests(unittest.TestCase):
+    def fetch(self, url="https://files.narwaltech.com/file.npkg?secret", size=7,
+              code=200, sign=None):
+        details = {}
+        with app.tempfile.TemporaryDirectory() as folder, \
+                patch.object(app,"OUTPUT",folder+"/file.npkg"), \
+                patch("http.client.HTTPSConnection") as factory:
+            res = factory.return_value.getresponse.return_value
+            res.status, res.length = code, size
+            res.getheader.return_value = "identity"
+            res.read.side_effect = [b"fixture", b""]
+            result = app.save_package(dict(robotDownloadUrl=url, robotSign=sign), details)
+            self.assertNotIn("secret",str(details))
+            self.assertEqual(app.os.path.exists(app.OUTPUT),result=="downloaded_unverified")
+            if result=="downloaded_unverified":
+                self.assertEqual(details["sha256"], app.hashlib.sha256(b"fixture").hexdigest())
+                self.assertEqual(app.os.stat(app.OUTPUT).st_mode & 0o777,0o600)
+                factory.return_value.request.assert_called_once_with(
+                    "GET","/file.npkg?secret",headers={"Accept-Encoding":"identity"})
+            if result=="download_source_blocked":
+                factory.assert_not_called()
+            return result
+
+    def test_save(self):
+        self.assertEqual(self.fetch(),"downloaded_unverified")
+
+    def test_no_partial_files(self):
+        self.assertEqual(self.fetch(size=8),"incomplete_download")
+        self.assertEqual(self.fetch(size=None),"invalid_package_size")
+        self.assertEqual(self.fetch(code=302),"download_rejected")
+        self.assertEqual(self.fetch(sign="0"*64),"digest_mismatch")
+
+    def test_no_untrusted_host(self):
+        for host in ("evilnarwal.com", "narwal.com.example.org", "user@files.narwal.com"):
+            self.assertEqual(self.fetch("https://"+host+"/x.npkg"), "download_source_blocked")
+
+    def test_gating(self):
+        hit = OFFER | {"robotDownloadUrl": "https://files.narwaltech.com/file.npkg"}
+        for site, version, expected in [("us",app.VERSION,False),("aus","v01.05.00.00",False),
+                                       ("aus",app.VERSION,True)]:
+            robot = AccountTests.robot | {"deviceSiteCode":site}
+            with patch.object(app,"account_call",side_effect=[{"token":"private"},
+                      {"deviceInfoList":[robot]}]), patch("getpass.getpass",side_effect=[
+                      "private@example.org","secret"]), patch("http.client.HTTPSConnection") as factory, \
+                      patch.object(app,"save_package",return_value="downloaded_unverified") as save:
+                res = factory.return_value.getresponse.return_value
+                res.status,res.length = 200,0
+                res.read.return_value = json.dumps({"code":0,"result":{"data":hit | {
+                    "robotVersion":version}}}).encode()
+                details = {}
+                status = app.authenticated(details,download=True)
+                self.assertEqual(save.called,expected)
+                self.assertEqual(status=="downloaded_unverified",expected)
+                if site!="aus":
+                    factory.assert_not_called()

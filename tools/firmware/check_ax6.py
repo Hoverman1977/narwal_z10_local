@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
-"""Metadata-only AX6 adaptation of emmertex/watch_ota.py."""
+"""AX6 adaptation of emmertex/watch_ota.py."""
 import argparse
+import hashlib
+import os
+import tempfile
 import getpass
 import http.client
 import json
@@ -59,7 +62,6 @@ def classify(doc):
             return "invalid_offer"
     except ValueError:
         return "invalid_offer"
-    # Never follow the link, even when the version matches.
     return "matching_offer"
 
 
@@ -133,7 +135,76 @@ def account_call(path, details, *, payload=None, token=None):
         conn.close()
 
 
-def authenticated(details):
+# Recognition is for display only. No server-provided value selects a host.
+SITE_LABELS = frozenset(HOSTS) | {
+    "au", "ap", "apac", "asia", "australia", "usa", "sg", "jp", "kr",
+    "uk", "de", "ca", "na", "global", "us1", "eu1", "aus1", "cn1"
+}
+OUTPUT = "AX6-v01.04.50.01.npkg"
+MAX_PACKAGE = 1024 ** 3
+
+
+def site_label(value):
+    if value is None or value == "":
+        return "missing"
+    if isinstance(value, str) and value.isascii():
+        label = value.strip().lower()
+        if label in SITE_LABELS or re.fullmatch(r"(?:us|eu|aus|au|il|cn|ap|sg)-0[1-3]", label):
+            return label
+    return "unrecognised"
+
+
+def save_package(offer, details):
+    # Called only after an exact version match in the account-bound check.
+    parts = urlsplit(offer["robotDownloadUrl"])
+    host = parts.hostname or ""
+    if (parts.scheme != "https" or parts.port not in (443, None)
+            or parts.username is not None or parts.fragment
+            or not re.fullmatch(r"(?:[a-z0-9-]+\.)+narwal(?:tech)?\.com", host)
+            or not parts.path.lower().endswith(".npkg") or not parts.path.startswith("/")):
+        return "download_source_blocked"
+    if os.path.lexists(OUTPUT):
+        return "file_exists"
+    target = parts.path + ("?" + parts.query if parts.query else "")
+    conn = http.client.HTTPSConnection(host, timeout=60, context=ssl.create_default_context())
+    try:
+        # New connection, with no account headers, cookies or redirect handling.
+        conn.request("GET", target, headers={"Accept-Encoding": "identity"})
+        response = conn.getresponse()
+        details["http_status"] = response.status
+        if response.status != 200 or response.getheader("Content-Encoding", "identity") != "identity":
+            return "download_rejected"
+        size = response.length
+        if not size or not 0 < size <= MAX_PACKAGE:
+            return "invalid_package_size"
+        digest = hashlib.sha256()
+        with tempfile.TemporaryDirectory(dir=os.path.dirname(os.path.abspath(OUTPUT))) as folder:
+            temp = os.path.join(folder, "incoming")
+            with open(temp, "xb") as dest:
+                os.fchmod(dest.fileno(), 0o600)
+                remaining = size
+                while remaining:
+                    chunk = response.read(min(remaining, 1024 * 1024))
+                    if not chunk or len(chunk) > remaining:
+                        return "incomplete_download"
+                    if remaining == size and chunk.lstrip().startswith((b"<", b"{", b"[")):
+                        return "invalid_package"
+                    digest.update(chunk)
+                    dest.write(chunk)
+                    remaining -= len(chunk)
+            checksum = digest.hexdigest()
+            expected = offer.get("robotSign")
+            is_hash = isinstance(expected, str) and re.fullmatch("[a-fA-F0-9]{64}", expected)
+            if is_hash and expected.lower() != checksum:
+                return "digest_mismatch"
+            os.link(temp, OUTPUT)
+            details.update(sha256=checksum, size_bytes=size, signature_verified=False)
+            return "downloaded_unverified"
+    finally:
+        conn.close()
+
+
+def authenticated(details, download=False):
     details["stage"] = "login"
     with warnings.catch_warnings():
         warnings.simplefilter("error", getpass.GetPassWarning)
@@ -159,7 +230,11 @@ def authenticated(details):
         return "multiple_ax6" if matches else "no_matching_ax6"
     details["ax6_confirmed"] = True
     robot = matches[0]
-    if str(robot.get("deviceSiteCode") or "aus").lower() != "aus":
+    site = site_label(robot.get("deviceSiteCode"))
+    details["device_site"] = site
+    if site in ("missing", "unrecognised"):
+        return "site_unconfirmed"
+    if site != "aus":
         return "region_mismatch"
     version = robot.get("firmwareVersion")
     if version and str(version).strip().lower().removeprefix("v").strip() != VERSION[1:]:
@@ -170,10 +245,10 @@ def authenticated(details):
         return "invalid_device_id"
     details.pop("http_status", None)
     details["stage"] = "offer"
-    return check("aus", device, details=details, token=token)
+    return check("aus", device, details=details, token=token, download=download)
 
 
-def check(region, device=None, *, details=None, token=None):
+def check(region, device=None, *, details=None, token=None, download=False):
     payload = {"product_id": PRODUCT, "firmware_version": VERSION}
     if device is not None:
         if not re.fullmatch("[a-zA-Z0-9]{32}", device) or len(set(device)) == 1:
@@ -204,6 +279,16 @@ def check(region, device=None, *, details=None, token=None):
         status = classify(doc) if response.status == 200 else failure
         if status in ("api_rejected", "unrecognized_response") or response.status != 200:
             details.update(error_details(doc))
+        if download and token and device and region == "aus" and status == "matching_offer":
+            details["stage"] = "download"
+            details.pop("http_status", None)
+            offer = doc["result"]
+            try:
+                return save_package(offer.get("data", offer), details)
+            except FileExistsError:
+                return "file_exists"
+            except (OSError, ValueError, http.client.HTTPException):
+                return "download_failed"
         return status
     finally:
         conn.close()
@@ -212,6 +297,8 @@ def check(region, device=None, *, details=None, token=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--region", choices=HOSTS, required=True)
+    parser.add_argument("--download", action="store_true",
+                        help="Save only an exact account offer locally, never install")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--account", action="store_true",
                       help="Australian owner login and account-bound check (hidden prompts)")
@@ -220,6 +307,8 @@ def main():
     # Avoid echoing invalid inputs via argparse errors.
     parser.error = lambda msg: parser.exit(2, "Invalid arguments. Use --help.\n")
     args = parser.parse_args()
+    if args.download and not args.account:
+        parser.error("Account required")
     if args.account and args.region != "aus":
         parser.error("Australian accounts only")
     details = {}
@@ -229,7 +318,7 @@ def main():
             with warnings.catch_warnings():
                 warnings.simplefilter("error", getpass.GetPassWarning)
                 device = getpass.getpass("Your device ID only (hidden, no password): ")
-        status = authenticated(details) if args.account else check(args.region, device, details=details)
+        status = authenticated(details, args.download) if args.account else check(args.region, device, details=details)
     except (EOFError, getpass.GetPassWarning, KeyboardInterrupt):
         status = "cancelled"
     except socket.gaierror:
@@ -244,7 +333,7 @@ def main():
         status = "unrecognized_response"
     print(json.dumps({"model": "AX6", "target": VERSION, "region": args.region,
                       "status": status, **details}))
-    return 0 if status == "matching_offer" else 1 if status in NO_MATCH else 2
+    return 0 if status in ("matching_offer", "downloaded_unverified") else 1 if status in NO_MATCH else 2
 
 
 if __name__ == "__main__":
