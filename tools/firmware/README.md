@@ -1,0 +1,18 @@
+# AX6 firmware offer check
+
+This standalone check-only adaptation of [watch_ota.py](https://github.com/emmertex/narwal-offline/blob/1b63dcbcdc763a42cd2e94a83d0761b71a9a4597/tools/watch_ota.py) targets the standard Freo Z10, product tPQJmoIbEC and installed version v01.04.50.01. Use only for that model and installed version. The product mapping is supported by [a matching owner report](https://github.com/madsah211/ha-narwal-cloud-eu/issues/1#issuecomment-5780199817). This is unofficial and the API can change.
+
+Use Debian 12+ with Python 3 and CA certificates. Run as an ordinary user from this directory.
+
+```sh
+python3 -B -m unittest -v
+python3 -I -B check_ax6.py --region aus
+```
+
+Choose your actual account region (aus, us, eu, il or cn). Asia Pacific alone does not confirm aus. One direct HTTPS POST goes to the selected Narwal regional OTA check service. It receives your network address, model product ID and actual firmware version. The default omits device identity. That request may be rejected. If you already know your robot's real 32-character cloud device ID, --prompt-device reads it without echo and sends it only to the same regional service. Never enter a password, email, token, serial or MAC. The optional prompt fails closed without secure input. Do not share the device ID. No credentials, proxies, redirects, repeated polling, account login, robot connection, package transfer, install or settings changes. Independent automatic updates remain possible.
+
+* Exit 0, matching_offer means the response advertises the exact version and an HTTPS link for the request. The checker rejects conflicting product identifiers where supplied. It does not verify the package, signature, region eligibility or whether the link works.
+* Exit 1, no_offer or different_version means the response gave no matching offer. An empty result does not prove the package is absent. Update checks may omit the installed version.
+* Exit 2 means inconclusive. version_only lacks a package link. access_denied or api_rejected may mean authentication or additional fields are required. Stop there. No login fallback. Network, TLS, malformed response and redirect errors are separate from a missing offer.
+
+Only the fixed JSON status is intended for sharing. The tool cannot back up installed firmware or retrieve an arbitrary historical version.
