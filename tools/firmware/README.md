@@ -9,7 +9,7 @@ python3 -B -m unittest -v
 python3 -I -B check_ax6.py --region aus
 ```
 
-Choose your actual account region (aus, us, eu, il or cn). Asia Pacific alone does not confirm aus. One direct HTTPS POST goes to the selected Narwal regional OTA check service. It receives your network address, model product ID and actual firmware version. The default omits device identity. That request may be rejected. If you already know your robot's real 32-character cloud device ID, --prompt-device reads it without echo and sends it only to the same regional service. Never enter a password, email, token, serial or MAC. The optional prompt fails closed without secure input. Do not share the device ID. No credentials, proxies, redirects, repeated polling, account login, robot connection, package transfer, install or settings changes. Independent automatic updates remain possible.
+Choose your actual account region (aus, us, eu, il or cn). Asia Pacific alone does not confirm aus. In default mode one direct HTTPS POST goes to the selected Narwal regional OTA check service. It receives your network address, model product ID and actual firmware version. The default omits device identity. That request may be rejected. If you already know your robot's real 32-character cloud device ID, --prompt-device reads it without echo and sends it only to the same regional service. Never enter a password, email, token, serial or MAC. The optional prompt fails closed without secure input. Do not share the device ID. No credentials, proxies, redirects, repeated polling, account login, robot connection, package transfer, install or settings changes. Independent automatic updates remain possible.
 
 * Exit 0, matching_offer means the response advertises the exact version and an HTTPS link for the request. The checker rejects conflicting product identifiers where supplied. It does not verify the package, signature, region eligibility or whether the link works.
 * Exit 1, no_offer or different_version means the response gave no matching offer. An empty result does not prove the package is absent. Update checks may omit the installed version.
@@ -20,3 +20,15 @@ Only the fixed JSON status is intended for sharing. The tool cannot back up inst
 ### Sanitised errors
 
 The checker reports http_status when a response arrives. On rejection it includes api_code for signed decimal codes of up to nine digits and error_hints from a fixed vocabulary. These labels indicate terms in the message, not proof of the cause. Multiple hints can occur together. Unclassified means no recognised wording was found. Raw messages, response headers, URLs, device identifiers and server-supplied field values are suppressed. A rejection leaves firmware availability unknown.
+
+### Optional Australian account check
+
+Run on a trusted interactive Debian terminal as an ordinary user. Review check_ax6.py first. This unofficial client follows the community login and account device listing flow. A login may affect existing sessions. No authentication fallback or retries.
+
+```sh
+python3 -I -B check_ax6.py --region aus --account
+```
+
+Both prompts are hidden. Only aus-app.narwaltech.com receives the email and password via HTTPS. The script sends the access token to that host for device discovery and to aus-open.narwaltech.com for the offer check, with the matched device ID, AX6 product ID and firmware version. It does not save credentials or tokens. Use a private terminal without session recording. Never send credentials or tokens to chat.
+
+The script requires exactly one matching AX6. A conflicting site or firmware value stops the check. If firmwareVersion is absent the checker uses the owner's previously confirmed v01.04.50.01. Do not use after an update. The stage field distinguishes login, devices and offer. A successful login cannot guarantee a downloadable offer. Only the sanitised JSON is intended for sharing.

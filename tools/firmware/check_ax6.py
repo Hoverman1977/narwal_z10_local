@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Credential-free, metadata-only AX6 adaptation of emmertex/watch_ota.py."""
+"""Metadata-only AX6 adaptation of emmertex/watch_ota.py."""
 import argparse
 import getpass
 import http.client
@@ -97,7 +97,83 @@ def error_details(doc):
     return details
 
 
-def check(region, device=None, *, details=None):
+APP = "aus-app.narwaltech.com"
+LOGIN = "/user-authentication-server/v2/login/loginByEmail"
+DEVICES = "/user-device-platform-server/device-info/getDeviceInfoList"
+
+
+def account_call(path, details, *, payload=None, token=None):
+    details.pop("http_status", None)
+    headers = {"Accept": "application/json"}
+    body = None
+    if payload is not None:
+        headers["Content-Type"] = "application/json"
+        body = json.dumps(payload).encode()
+    if token:
+        headers["Auth-Token"] = token
+    conn = http.client.HTTPSConnection(APP, timeout=15, context=ssl.create_default_context())
+    try:
+        conn.request("GET" if body is None else "POST", path, body, headers)
+        response = conn.getresponse()
+        details["http_status"] = response.status
+        if response.status != 200:
+            return None
+        raw = response.read(LIMIT + 1)
+        if len(raw) > LIMIT or response.length not in (None, 0):
+            return None
+        doc = json.loads(raw)
+        if not isinstance(doc, dict) or type(doc.get("code")) is not int:
+            return None
+        if doc["code"] != 0:
+            details.update(error_details(doc))
+            return None
+        result = doc.get("result")
+        return result if isinstance(result, dict) else None
+    finally:
+        conn.close()
+
+
+def authenticated(details):
+    details["stage"] = "login"
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", getpass.GetPassWarning)
+        email = getpass.getpass("Narwal account email (hidden): ").strip()
+        if not email or "@" not in email:
+            return "invalid_email"
+        password = getpass.getpass("Narwal password (hidden): ")
+    if not password:
+        return "cancelled"
+    result = account_call(LOGIN, details, payload={"email": email, "password": password})
+    del email, password
+    token = (result or {}).get("token")
+    del result
+    if not isinstance(token, str) or not re.fullmatch(r"[!-~]{1,8192}", token):
+        return "login_failed"
+    details["stage"] = "devices"
+    result = account_call(DEVICES, details, token=token)
+    devices = (result or {}).get("deviceInfoList")
+    if not isinstance(devices, list) or not all(isinstance(d, dict) for d in devices):
+        return "device_list_failed"
+    matches = [d for d in devices if d.get("productId") == PRODUCT]
+    if len(matches) != 1:
+        return "multiple_ax6" if matches else "no_matching_ax6"
+    details["ax6_confirmed"] = True
+    robot = matches[0]
+    if str(robot.get("deviceSiteCode") or "aus").lower() != "aus":
+        return "region_mismatch"
+    version = robot.get("firmwareVersion")
+    if version and str(version).strip().lower().removeprefix("v").strip() != VERSION[1:]:
+        return "installed_version_mismatch"
+    details["version_source"] = "account" if version else "owner_report"
+    device = robot.get("deviceId")
+    if not isinstance(device, str) or not device:
+        return "invalid_device_id"
+    details.pop("http_status", None)
+    details["stage"] = "offer"
+    return check("aus", device, details=details, token=token)
+
+
+def check(region, device=None, *, details=None, token=None):
     payload = {"product_id": PRODUCT, "firmware_version": VERSION}
     if device is not None:
         if not re.fullmatch("[a-zA-Z0-9]{32}", device) or len(set(device)) == 1:
@@ -106,8 +182,10 @@ def check(region, device=None, *, details=None):
     conn = http.client.HTTPSConnection(HOSTS[region], timeout=15,
                                        context=ssl.create_default_context())
     try:
-        conn.request("POST", PATH, json.dumps(payload).encode(),
-                     {"Content-Type": "application/json", "Accept": "application/json"})
+        headers = {"Content-Type": "application/json", "Accept": "application/json"}
+        if token:
+            headers["Auth-Token"] = token
+        conn.request("POST", PATH, json.dumps(payload).encode(), headers)
         response = conn.getresponse()
         if details is None:
             details = {}
@@ -134,11 +212,16 @@ def check(region, device=None, *, details=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--region", choices=HOSTS, required=True)
-    parser.add_argument("--prompt-device", action="store_true",
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--account", action="store_true",
+                      help="Australian owner login and account-bound check (hidden prompts)")
+    mode.add_argument("--prompt-device", action="store_true",
                         help="Privately prompt for your actual 32-character device ID")
     # Avoid echoing invalid inputs via argparse errors.
     parser.error = lambda msg: parser.exit(2, "Invalid arguments. Use --help.\n")
     args = parser.parse_args()
+    if args.account and args.region != "aus":
+        parser.error("Australian accounts only")
     details = {}
     try:
         device = None
@@ -146,7 +229,7 @@ def main():
             with warnings.catch_warnings():
                 warnings.simplefilter("error", getpass.GetPassWarning)
                 device = getpass.getpass("Your device ID only (hidden, no password): ")
-        status = check(args.region, device, details=details)
+        status = authenticated(details) if args.account else check(args.region, device, details=details)
     except (EOFError, getpass.GetPassWarning, KeyboardInterrupt):
         status = "cancelled"
     except socket.gaierror:

@@ -94,3 +94,49 @@ class Tests(unittest.TestCase):
 
     def test_localized_message(self):
         self.assertIn("missing_value", app.error_details({"msg": "参数不能为空"})["error_hints"])
+
+class AccountTests(unittest.TestCase):
+    robot = dict(deviceId=ID, productId=app.PRODUCT, firmwareVersion=app.VERSION)
+
+    def simulate(self, devices, login=None):
+        replies = [login or dict(code=0, result=dict(token="secretToken", refresh_token="private")),
+                   dict(code=0, result=dict(deviceInfoList=devices)), dict(code=0, result=OFFER)]
+        with patch("sys.argv", ["check", "--account", "--region", "aus"]), \
+                patch("getpass.getpass", side_effect=["private@example.org", "secretPassword"]), \
+                patch("http.client.HTTPSConnection") as factory, \
+                patch("sys.stdout", new_callable=io.StringIO) as out, \
+                patch("sys.stderr", new_callable=io.StringIO) as err:
+            conn = factory.return_value
+            res = conn.getresponse.return_value
+            res.status, res.length = 200, 0
+            res.read.side_effect = [json.dumps(r).encode() for r in replies]
+            app.main()
+            for forbidden in ("secret", "private", ID, "example.org"):
+                self.assertNotIn(forbidden, out.getvalue() + err.getvalue())
+            calls = conn.request.call_args_list
+            self.assertEqual([c.args[0] for c in factory.call_args_list],
+                             [app.APP, app.APP, app.HOSTS["aus"]][:len(calls)])
+            self.assertEqual([c.args[:2] for c in calls],
+                             [("POST", app.LOGIN), ("GET", app.DEVICES), ("POST", app.PATH)][:len(calls)])
+            self.assertNotIn("Auth-Token", calls[0].args[3])
+            for call in calls[1:]:
+                self.assertEqual(call.args[3]["Auth-Token"], "secretToken")
+                self.assertNotIn("secretPassword", str(call))
+            if len(calls) == 3:
+                self.assertEqual(json.loads(calls[2].args[2])["device_id"], ID)
+            return json.loads(out.getvalue())["status"], len(calls)
+
+    def test_account(self):
+        self.assertEqual(self.simulate([self.robot]), ("matching_offer", 3))
+
+    def test_login_failure(self):
+        self.assertEqual(self.simulate([], {"code": -1, "message": "secretPassword"}),
+                         ("login_failed", 1))
+
+    def test_stop_before_offer(self):
+        for change, status in [({"productId": "CX4"}, "no_matching_ax6"),
+                               ({"deviceId": None}, "invalid_device_id"),
+                               ({"deviceSiteCode": "eu"}, "region_mismatch"),
+                               ({"firmwareVersion": "v01.02.03.04"}, "installed_version_mismatch")]:
+            self.assertEqual(self.simulate([self.robot | change]), (status, 2))
+        self.assertEqual(self.simulate([self.robot]*2), ("multiple_ax6", 2))
