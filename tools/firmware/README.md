@@ -60,3 +60,5 @@ This mode accepts an aus or us device site. All three requests stay on aus-app.n
 Static evidence from com.narwal.pita_global 2.12.90 (191) links settings_firmware_check.dart at 0x1ce83b0 to NRRobotManualUpgradeRequester. The requester in nr_robor_manual_upgrade_requester.dart defines productId and deviceId query parameters and /app-ota-server/v1/firmware/upgrade/check at 0x1483a44. NRRobotDetectionUpdateModel reads state and upgrade_firmware_version. GET and the Australian account host are inferred and need live confirmation. The checker skips the app's preliminary robot query.
 
 settings_metadata (exit 0) reports a formatted version only. A match does not establish package availability. State semantics are unverified. settings_version_unknown means no recognised version in a successful result object. settings_failed means no usable result object. Both exit 2. Share only the JSON.
+
+Settings diagnostics include only fixed type labels for the response and the code, result and data fields. A zero code with a null or missing result does not establish firmware availability.

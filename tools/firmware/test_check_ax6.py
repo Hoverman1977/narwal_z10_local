@@ -139,6 +139,16 @@ class AccountTests(unittest.TestCase):
         self.assertEqual(self.simulate([dict(robot, deviceSiteCode="eu")], settings=reply),
                          ("region_mismatch", 2))
 
+    def test_settings_shapes(self):
+        for fields, expected in [({}, "missing"), ({"result": None}, "null"),
+                                 ({"result": []}, "empty_array"), ({"result": "secret"}, "string"),
+                                 ({"result": ["private"]}, "array")]:
+            reply = dict(code=0, data={"private": "secret"}, **fields)
+            self.assertEqual(self.simulate([self.robot], settings=reply), ("settings_failed", 3))
+            self.assertEqual(self.report["result_shape"], expected)
+            self.assertEqual(self.report["data_shape"], "object")
+            self.assertEqual(self.report["api_code"], 0)
+
     def test_settings_errors(self):
         for reply, status in [(dict(code=-1, message="secret"), "settings_failed"),
                               (dict(code=0, result=dict(upgrade_firmware_version="private")),

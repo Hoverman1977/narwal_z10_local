@@ -104,6 +104,17 @@ LOGIN = "/user-authentication-server/v2/login/loginByEmail"
 DEVICES = "/user-device-platform-server/device-info/getDeviceInfoList"
 
 
+def field_shape(doc, field):
+    if field not in doc:
+        return "missing"
+    value = doc[field]
+    if value is None:
+        return "null"
+    kind = {dict: "object", list: "array", str: "string",
+            bool: "boolean", int: "integer", float: "number"}[type(value)]
+    return "empty_" + kind if isinstance(value, (dict, list, str)) and not value else kind
+
+
 def account_call(path, details, *, payload=None, token=None):
     details.pop("http_status", None)
     headers = {"Accept": "application/json"}
@@ -122,8 +133,17 @@ def account_call(path, details, *, payload=None, token=None):
             return None
         raw = response.read(LIMIT + 1)
         if len(raw) > LIMIT or response.length not in (None, 0):
+            if details.get("stage") == "settings":
+                details["response_shape"] = "oversized_or_incomplete"
             return None
         doc = json.loads(raw)
+        if details.get("stage") == "settings":
+            details["response_shape"] = field_shape({"body": doc}, "body")
+            if isinstance(doc, dict):
+                for key in ("code", "result", "data"):
+                    details[key + "_shape"] = field_shape(doc, key)
+                if type(doc.get("code")) is int and doc["code"] == 0:
+                    details["api_code"] = 0
         if not isinstance(doc, dict) or type(doc.get("code")) is not int:
             return None
         if doc["code"] != 0:
