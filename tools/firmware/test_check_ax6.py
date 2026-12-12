@@ -98,10 +98,11 @@ class Tests(unittest.TestCase):
 class AccountTests(unittest.TestCase):
     robot = dict(deviceSiteCode="aus", deviceId=ID, productId=app.PRODUCT, firmwareVersion=app.VERSION)
 
-    def simulate(self, devices, login=None):
+    def simulate(self, devices, login=None, settings=None):
+        use_settings = settings is not None
         replies = [login or dict(code=0, result=dict(token="secretToken", refresh_token="private")),
-                   dict(code=0, result=dict(deviceInfoList=devices)), dict(code=0, result=OFFER)]
-        with patch("sys.argv", ["check", "--account", "--region", "aus"]), \
+                   dict(code=0, result=dict(deviceInfoList=devices)), settings if use_settings else dict(code=0, result=OFFER)]
+        with patch("sys.argv", ["check", "--account", "--region", "aus"] + (["--settings"] if use_settings else [])), \
                 patch("getpass.getpass", side_effect=["private@example.org", "secretPassword"]), \
                 patch("http.client.HTTPSConnection") as factory, \
                 patch("sys.stdout", new_callable=io.StringIO) as out, \
@@ -115,17 +116,34 @@ class AccountTests(unittest.TestCase):
                 self.assertNotIn(forbidden, out.getvalue() + err.getvalue())
             calls = conn.request.call_args_list
             self.assertEqual([c.args[0] for c in factory.call_args_list],
-                             [app.APP, app.APP, app.HOSTS["aus"]][:len(calls)])
+                             [app.APP, app.APP, app.APP if use_settings else app.HOSTS["aus"]][:len(calls)])
             self.assertEqual([c.args[:2] for c in calls],
-                             [("POST", app.LOGIN), ("GET", app.DEVICES), ("POST", app.PATH)][:len(calls)])
+                             [("POST", app.LOGIN), ("GET", app.DEVICES), ("GET", app.SETTINGS + "?productId=" + app.PRODUCT + "&deviceId=" + ID)
+                              if use_settings else ("POST", app.PATH)][:len(calls)])
             self.assertNotIn("Auth-Token", calls[0].args[3])
             for call in calls[1:]:
                 self.assertEqual(call.args[3]["Auth-Token"], "secretToken")
                 self.assertNotIn("secretPassword", str(call))
-            if len(calls) == 3:
+            if len(calls) == 3 and not use_settings:
                 self.assertEqual(json.loads(calls[2].args[2])["device_id"], ID)
             self.report = json.loads(out.getvalue())
             return self.report["status"], len(calls)
+
+    def test_settings(self):
+        robot = dict(self.robot, deviceSiteCode="us")
+        reply = dict(code=0, result=dict(state=1, upgrade_firmware_version=app.VERSION,
+                                         describe="secret", url="private"))
+        self.assertEqual(self.simulate([robot], settings=reply), ("settings_metadata", 3))
+        self.assertTrue(self.report["matches_target"])
+        self.assertEqual(self.simulate([robot]), ("region_mismatch", 2))
+        self.assertEqual(self.simulate([dict(robot, deviceSiteCode="eu")], settings=reply),
+                         ("region_mismatch", 2))
+
+    def test_settings_errors(self):
+        for reply, status in [(dict(code=-1, message="secret"), "settings_failed"),
+                              (dict(code=0, result=dict(upgrade_firmware_version="private")),
+                               "settings_version_unknown")]:
+            self.assertEqual(self.simulate([self.robot], settings=reply), (status, 3))
 
     def test_account(self):
         self.assertEqual(self.simulate([self.robot]), ("matching_offer", 3))

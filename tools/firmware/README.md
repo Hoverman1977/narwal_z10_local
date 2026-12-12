@@ -35,7 +35,7 @@ The script requires exactly one matching AX6. A missing, unrecognised or conflic
 
 ### Device site and optional archive
 
-The account region stays aus. After identifying one AX6, device_site reports a recognised label, missing or unrecognised. The field is a routing hint. It cannot establish physical hosting location. Only an exact aus site proceeds. An au label is not assumed equivalent. No automatic region switching or cross-region forwarding. If the site differs, keep the account region unchanged and review the sanitised result.
+The account region stays aus. After identifying one AX6, device_site reports a recognised label, missing or unrecognised. The field is a routing hint. It cannot establish physical hosting location. Only an exact aus site proceeds in the original offer and download modes. An au label is not assumed equivalent. No automatic region switching or cross-region forwarding. If the site differs, keep the account region unchanged and review the sanitised result.
 
 For an optional local archive, use a private writable directory on Debian and run
 
@@ -46,3 +46,17 @@ python3 -I -B check_ax6.py --region aus --account --download
 Only an exact-version offer for the account-bound AX6 qualifies. An accepted URL must use HTTPS on a Narwal subdomain under narwaltech.com or narwal.com with a .npkg path. External CDNs and redirects are declined. A new GET receives no login headers or cookies. The script does not log the URL. A positive Content-Length up to 1 GiB is required. Incomplete transfers are discarded. A 64-digit hexadecimal robotSign value is compared with SHA-256 if present. Its semantics are undocumented. No manufacturer signature is verified.
 
 On downloaded_unverified, AX6-v01.04.50.01.npkg is saved with mode 0600 without overwriting an existing file. The JSON reports its SHA-256. Keep it private for offline analysis only. No install, execution or robot command is implemented. A matching offer may be unavailable for an already-current robot.
+
+### Australian account settings check
+
+Run on a trusted interactive terminal with hidden email and password prompts.
+
+```sh
+python3 -I -B check_ax6.py --region aus --account --settings
+```
+
+This mode accepts an aus or us device site. All three requests stay on aus-app.narwaltech.com. The device and product IDs go in the HTTPS query and may appear in vendor logs. No redirects, robot requests, package downloads or install commands. Login may affect existing sessions.
+
+Static evidence from com.narwal.pita_global 2.12.90 (191) links settings_firmware_check.dart at 0x1ce83b0 to NRRobotManualUpgradeRequester. The requester in nr_robor_manual_upgrade_requester.dart defines productId and deviceId query parameters and /app-ota-server/v1/firmware/upgrade/check at 0x1483a44. NRRobotDetectionUpdateModel reads state and upgrade_firmware_version. GET and the Australian account host are inferred and need live confirmation. The checker skips the app's preliminary robot query.
+
+settings_metadata (exit 0) reports a formatted version only. A match does not establish package availability. State semantics are unverified. settings_version_unknown means no recognised version in a successful result object. settings_failed means no usable result object. Both exit 2. Share only the JSON.

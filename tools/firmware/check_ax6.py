@@ -12,7 +12,7 @@ import socket
 import ssl
 import sys
 import warnings
-from urllib.parse import urlsplit
+from urllib.parse import urlencode, urlsplit
 
 PRODUCT = "tPQJmoIbEC"
 VERSION = "v01.04.50.01"
@@ -204,7 +204,27 @@ def save_package(offer, details):
         conn.close()
 
 
-def authenticated(details, download=False):
+SETTINGS = "/app-ota-server/v1/firmware/upgrade/check"
+
+
+def settings_check(device, token, details):
+    details["stage"] = "settings"
+    query = urlencode({"productId": PRODUCT, "deviceId": device})
+    result = account_call(SETTINGS + "?" + query, details, token=token)
+    if result is None:
+        return "settings_failed"
+    state = result.get("state")
+    if type(state) is int and 0 <= state <= 20:
+        details["state"] = state
+    version = result.get("upgrade_firmware_version")
+    if not isinstance(version, str) or not re.fullmatch(r"[vV]?[0-9]{2}(?:[.][0-9]{2}){3}", version):
+        return "settings_version_unknown"
+    details["reported_version"] = "v" + version.lstrip("vV")
+    details["matches_target"] = details["reported_version"] == VERSION
+    return "settings_metadata"
+
+
+def authenticated(details, download=False, settings=False):
     details["stage"] = "login"
     with warnings.catch_warnings():
         warnings.simplefilter("error", getpass.GetPassWarning)
@@ -234,7 +254,7 @@ def authenticated(details, download=False):
     details["device_site"] = site
     if site in ("missing", "unrecognised"):
         return "site_unconfirmed"
-    if site != "aus":
+    if site != "aus" and not (settings and site == "us"):
         return "region_mismatch"
     version = robot.get("firmwareVersion")
     if version and str(version).strip().lower().removeprefix("v").strip() != VERSION[1:]:
@@ -244,6 +264,10 @@ def authenticated(details, download=False):
     if not isinstance(device, str) or not device:
         return "invalid_device_id"
     details.pop("http_status", None)
+    if settings:
+        if not re.fullmatch("[a-zA-Z0-9]{32}", device) or len(set(device)) == 1:
+            return "invalid_device_id"
+        return settings_check(device, token, details)
     details["stage"] = "offer"
     return check("aus", device, details=details, token=token, download=download)
 
@@ -299,6 +323,8 @@ def main():
     parser.add_argument("--region", choices=HOSTS, required=True)
     parser.add_argument("--download", action="store_true",
                         help="Save only an exact account offer locally, never install")
+    parser.add_argument("--settings", action="store_true",
+                        help="Account-only settings metadata check, no download")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--account", action="store_true",
                       help="Australian owner login and account-bound check (hidden prompts)")
@@ -307,6 +333,8 @@ def main():
     # Avoid echoing invalid inputs via argparse errors.
     parser.error = lambda msg: parser.exit(2, "Invalid arguments. Use --help.\n")
     args = parser.parse_args()
+    if args.settings and (args.download or not args.account):
+        parser.error("Settings requires account and excludes download")
     if args.download and not args.account:
         parser.error("Account required")
     if args.account and args.region != "aus":
@@ -318,7 +346,7 @@ def main():
             with warnings.catch_warnings():
                 warnings.simplefilter("error", getpass.GetPassWarning)
                 device = getpass.getpass("Your device ID only (hidden, no password): ")
-        status = authenticated(details, args.download) if args.account else check(args.region, device, details=details)
+        status = authenticated(details, args.download, args.settings) if args.account else check(args.region, device, details=details)
     except (EOFError, getpass.GetPassWarning, KeyboardInterrupt):
         status = "cancelled"
     except socket.gaierror:
@@ -333,7 +361,7 @@ def main():
         status = "unrecognized_response"
     print(json.dumps({"model": "AX6", "target": VERSION, "region": args.region,
                       "status": status, **details}))
-    return 0 if status in ("matching_offer", "downloaded_unverified") else 1 if status in NO_MATCH else 2
+    return 0 if status in ("matching_offer", "downloaded_unverified", "settings_metadata") else 1 if status in NO_MATCH else 2
 
 
 if __name__ == "__main__":
