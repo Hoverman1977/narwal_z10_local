@@ -62,3 +62,13 @@ Static evidence from com.narwal.pita_global 2.12.90 (191) links settings_firmwar
 settings_metadata (exit 0) reports a formatted version only. A match does not establish package availability. State semantics are unverified. settings_version_unknown means no recognised version in a successful result object. settings_failed means no usable result object. Both exit 2. Share only the JSON.
 
 Settings diagnostics include only fixed type labels for the response and the code, result and data fields. A zero code with a null or missing result does not establish firmware availability.
+
+### Phase 3B · Standard AX6 v01.04.50.01
+
+The Australian account check for a US-site AX6 returned HTTP 200, integer code 0, explicit null result and no data field. This combination now yields no_offer (exit 1). It describes one check. It cannot establish worldwide availability or prove that the installed version is current everywhere. Missing results and unexpected data remain inconclusive.
+
+Offline review of the global Android app 2.12.90 (191), Blutter output for libapp.so SHA-256 d7a53e84135933fc85134daa3df77ca974d686ef76a2f2df4787fd0a1b5dccff, found the null check in settings_firmware_check.dart at 0x1ce8444–0x1ce8450. At 0x1ce8464 the app logs “无可用升级包” (no upgrade package available) and returns at 0x1ce84dc. The separate current/version/describe requester at 0x1483a50 uses the same description and upgrade state model. No package URL field was found in that model. A search of the Dart request paths found no verified AX6 archive, recovery or reinstall download.
+
+[Upstream downloader](https://github.com/emmertex/narwal-offline/blob/1b63dcbcdc763a42cd2e94a83d0761b71a9a4597/tools/watch_ota.py) and [distribution notes](https://github.com/emmertex/narwal-offline/blob/1b63dcbcdc763a42cd2e94a83d0761b71a9a4597/docs/FIRMWARE_DOWNLOAD.md) describe staged offers. The version supplied represents the installed version. There is no requested archive version selector. The upstream tool uses synthetic inputs and was reviewed offline only. Availability on that service remains unknown after the earlier rejected requests.
+
+No matching package link was found on the Australian [Z10 help page](https://au.narwal.com/pages/product-help-freo-z10) or [downloads page](https://au.narwal.com/pages/download). The [policy](https://au.narwal.com/pages/firmware-upgrade-policy) describes latest-version updates. Ask [Australian support](https://au.narwal.com/pages/contact) for the exact signed full package and checksum for offline inspection without scheduling an update. No Ultra substitutions.

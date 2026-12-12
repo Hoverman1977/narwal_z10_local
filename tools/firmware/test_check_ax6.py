@@ -149,6 +149,13 @@ class AccountTests(unittest.TestCase):
             self.assertEqual(self.report["data_shape"], "object")
             self.assertEqual(self.report["api_code"], 0)
 
+    def test_settings_no_offer(self):
+        robot = dict(self.robot, deviceSiteCode="us")
+        self.assertEqual(self.simulate([robot], settings=dict(code=0, result=None)),
+                         ("no_offer", 3))
+        for reply in [dict(code=0), dict(code=-1, result=None), dict(code=False, result=None)]:
+            self.assertEqual(self.simulate([robot], settings=reply), ("settings_failed", 3))
+
     def test_settings_errors(self):
         for reply, status in [(dict(code=-1, message="secret"), "settings_failed"),
                               (dict(code=0, result=dict(upgrade_firmware_version="private")),

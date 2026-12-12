@@ -232,6 +232,9 @@ def settings_check(device, token, details):
     query = urlencode({"productId": PRODUCT, "deviceId": device})
     result = account_call(SETTINGS + "?" + query, details, token=token)
     if result is None:
+        if (details.get("api_code") == 0 and details.get("result_shape") == "null"
+                and details.get("data_shape") == "missing"):
+            return "no_offer"
         return "settings_failed"
     state = result.get("state")
     if type(state) is int and 0 <= state <= 20:
